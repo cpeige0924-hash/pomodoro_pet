@@ -1,50 +1,60 @@
+# main.py
+import sys
 from PyQt5.QtWidgets import (
     QApplication, QWidget, QPushButton, QVBoxLayout, QLabel,
     QStackedWidget, QHBoxLayout, QMessageBox
 )
-import sys
 from core.timer import PomodoroTimer
+from data.storage import save_state, load_state
 
 
 class MenuPage(QWidget):
     """主菜单页面"""
-    def __init__(self, start_pomodoro_callback):
+    def __init__(self, start_pomodoro_callback, state):
         super().__init__()
         self.start_pomodoro_callback = start_pomodoro_callback
+        self.state = state
         self.selected_minutes = None
 
-        # --- UI elements ---
-        self.title = QLabel("🍅 Pomodoro Pet")
-        self.title.setStyleSheet("font-size: 20px; font-weight: bold;")
+        # --- 标题与状态显示 ---
+        title = QLabel("🍅 Pomodoro Pet")
+        title.setStyleSheet("font-size: 20px; font-weight: bold;")
 
-        self.label = QLabel("Select your session length:")
-        self.label.setStyleSheet("font-size: 14px;")
+        stats = QLabel(
+            f"Completed: {self.state.get('completed_sessions', 0)} | "
+            f"Abandoned: {self.state.get('abandoned_sessions', 0)}"
+        )
+        stats.setStyleSheet("font-size: 12px; color: gray;")
 
+        label = QLabel("Select your session length:")
+        label.setStyleSheet("font-size: 14px;")
+
+        # --- 模式选择按钮 ---
         self.btn_25 = QPushButton("25 min")
         self.btn_50 = QPushButton("50 min")
         self.btn_start = QPushButton("Start")
 
-        # --- Layout setup ---
+        # --- 布局 ---
         mode_layout = QHBoxLayout()
         mode_layout.addWidget(self.btn_25)
         mode_layout.addWidget(self.btn_50)
 
         layout = QVBoxLayout()
-        layout.addWidget(self.title)
-        layout.addWidget(self.label)
+        layout.addWidget(title)
+        layout.addWidget(stats)
+        layout.addWidget(label)
         layout.addLayout(mode_layout)
         layout.addWidget(self.btn_start)
         self.setLayout(layout)
 
-        # --- Button connections ---
+        # --- 绑定事件 ---
         self.btn_25.clicked.connect(lambda: self.select_mode(25))
         self.btn_50.clicked.connect(lambda: self.select_mode(50))
         self.btn_start.clicked.connect(self.start_pomodoro)
 
     def select_mode(self, minutes):
-        """用户选择 25 或 50 分钟"""
+        """用户选择模式"""
         self.selected_minutes = minutes
-        self.label.setText(f"Selected: {minutes} min mode")
 
     def start_pomodoro(self):
         """开始番茄钟"""
@@ -56,13 +66,15 @@ class MenuPage(QWidget):
 
 class PomodoroPage(QWidget):
     """番茄钟页面"""
-    def __init__(self, duration_minutes, back_to_menu):
+    def __init__(self, duration_minutes, on_finished, on_quit):
         super().__init__()
-        self.back_to_menu = back_to_menu
+        self.on_finished = on_finished
+        self.on_quit = on_quit
         self.timer = PomodoroTimer(duration_minutes=duration_minutes)
 
         self.label = QLabel("Time left: 00:00")
         self.label.setStyleSheet("font-size:16px;")
+
         self.pause_btn = QPushButton("Pause")
         self.quit_btn = QPushButton("Quit")
 
@@ -93,27 +105,34 @@ class PomodoroPage(QWidget):
 
     def quit_to_menu(self):
         reply = QMessageBox.question(
-            self, "Quit Pomodoro", "Are you sure you want to quit this Pomodoro?",
+            self, "Quit Pomodoro",
+            "Are you sure you want to quit this Pomodoro?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.No
         )
         if reply == QMessageBox.Yes:
-            self.timer.stop()
-            self.back_to_menu()
+            try:
+                self.timer.quit()
+            except AttributeError:
+                self.timer.stop()
+            self.on_quit()
 
     def finish_timer(self):
         QMessageBox.information(self, "Finished", "🍅 Pomodoro complete!")
-        self.back_to_menu()
+        self.on_finished()
 
 
 class MainWindow(QWidget):
-    """控制页面切换"""
+    """主窗口（控制页面切换与状态保存）"""
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Pomodoro Pet 🍅")
         self.resize(400, 300)
 
+        # 加载状态
+        self.state = load_state()
+
         self.stack = QStackedWidget()
-        self.menu_page = MenuPage(self.start_pomodoro)
+        self.menu_page = MenuPage(self.start_pomodoro, self.state)
         self.stack.addWidget(self.menu_page)
 
         layout = QVBoxLayout()
@@ -121,14 +140,39 @@ class MainWindow(QWidget):
         self.setLayout(layout)
 
     def start_pomodoro(self, minutes):
-        """切换到 Pomodoro 页面"""
-        self.pomodoro_page = PomodoroPage(minutes, self.show_menu)
-        self.stack.addWidget(self.pomodoro_page)
-        self.stack.setCurrentWidget(self.pomodoro_page)
+        self.state["mode"] = minutes
+        self.state["remaining"] = minutes * 60
+        pomodoro_page = PomodoroPage(
+            duration_minutes=minutes,
+            on_finished=self.on_pomodoro_finished,
+            on_quit=self.on_pomodoro_quit
+        )
+        self.stack.addWidget(pomodoro_page)
+        self.stack.setCurrentWidget(pomodoro_page)
+
+    def on_pomodoro_finished(self):
+        self.state["completed_sessions"] = self.state.get("completed_sessions", 0) + 1
+        self.state["remaining"] = None
+        save_state(self.state)
+        self.show_menu()
+
+    def on_pomodoro_quit(self):
+        self.state["abandoned_sessions"] = self.state.get("abandoned_sessions", 0) + 1
+        self.state["remaining"] = None
+        save_state(self.state)
+        self.show_menu()
 
     def show_menu(self):
-        """返回主菜单"""
+        # 返回主菜单并刷新统计显示
         self.stack.setCurrentWidget(self.menu_page)
+        self.stack.removeWidget(self.stack.currentWidget())
+        self.menu_page = MenuPage(self.start_pomodoro, self.state)
+        self.stack.addWidget(self.menu_page)
+        self.stack.setCurrentWidget(self.menu_page)
+
+    def closeEvent(self, event):
+        save_state(self.state)
+        event.accept()
 
 
 if __name__ == "__main__":
