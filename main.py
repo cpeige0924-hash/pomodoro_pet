@@ -7,7 +7,7 @@ from PyQt5.QtWidgets import (
 from core.timer import PomodoroTimer
 from core.pet import Pet
 from data.storage import save_state, load_state
-
+from ui.pet_widget import PetWidget
 
 class MenuPage(QWidget):
     """Main menu page."""
@@ -58,6 +58,15 @@ class MenuPage(QWidget):
 
     def select_mode(self, minutes):
         self.selected_minutes = minutes
+        # reset both buttons
+        self.btn_25.setStyleSheet("")
+        self.btn_50.setStyleSheet("")
+        # highlight the chosen one
+        if minutes == 25:
+            self.btn_25.setStyleSheet("background-color: lightgreen; font-weight: bold;")
+        else:
+            self.btn_50.setStyleSheet("background-color: lightgreen; font-weight: bold;")
+
 
     def start_pomodoro(self):
         if not self.selected_minutes:
@@ -94,6 +103,8 @@ class PomodoroPage(QWidget):
 
         layout = QVBoxLayout()
         layout.addWidget(QLabel(f"Pomodoro Session: {duration_minutes} min"))
+        self.pet_display = PetWidget()
+        layout.addWidget(self.pet_display)
         layout.addWidget(pet_label)
         layout.addWidget(self.label)
         layout.addWidget(self.pause_btn)
@@ -183,7 +194,6 @@ class MainWindow(QWidget):
         self.menu_page = MenuPage(self.start_pomodoro, self.state)
         self.stack.addWidget(self.menu_page)
         self.stack.setCurrentWidget(self.menu_page)
-
 
     def closeEvent(self, event):
         save_state(self.state)
