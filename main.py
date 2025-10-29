@@ -5,18 +5,19 @@ from PyQt5.QtWidgets import (
     QStackedWidget, QHBoxLayout, QMessageBox
 )
 from core.timer import PomodoroTimer
+from core.pet import Pet
 from data.storage import save_state, load_state
 
 
 class MenuPage(QWidget):
-    """主菜单页面"""
+    """Main menu page."""
     def __init__(self, start_pomodoro_callback, state):
         super().__init__()
         self.start_pomodoro_callback = start_pomodoro_callback
         self.state = state
         self.selected_minutes = None
 
-        # --- 标题与状态显示 ---
+        # --- Title and stats ---
         title = QLabel("🍅 Pomodoro Pet")
         title.setStyleSheet("font-size: 20px; font-weight: bold;")
 
@@ -26,15 +27,17 @@ class MenuPage(QWidget):
         )
         stats.setStyleSheet("font-size: 12px; color: gray;")
 
+        # --- Pet button ---
+        self.btn_pet = QPushButton("🐾 Current Pet")
+        self.btn_pet.clicked.connect(self.show_pet_info)
+
+        # --- Mode selection ---
         label = QLabel("Select your session length:")
         label.setStyleSheet("font-size: 14px;")
-
-        # --- 模式选择按钮 ---
         self.btn_25 = QPushButton("25 min")
         self.btn_50 = QPushButton("50 min")
         self.btn_start = QPushButton("Start")
 
-        # --- 布局 ---
         mode_layout = QHBoxLayout()
         mode_layout.addWidget(self.btn_25)
         mode_layout.addWidget(self.btn_50)
@@ -42,47 +45,56 @@ class MenuPage(QWidget):
         layout = QVBoxLayout()
         layout.addWidget(title)
         layout.addWidget(stats)
+        layout.addWidget(self.btn_pet)
         layout.addWidget(label)
         layout.addLayout(mode_layout)
         layout.addWidget(self.btn_start)
         self.setLayout(layout)
 
-        # --- 绑定事件 ---
+        # --- Button events ---
         self.btn_25.clicked.connect(lambda: self.select_mode(25))
         self.btn_50.clicked.connect(lambda: self.select_mode(50))
         self.btn_start.clicked.connect(self.start_pomodoro)
 
     def select_mode(self, minutes):
-        """用户选择模式"""
         self.selected_minutes = minutes
 
     def start_pomodoro(self):
-        """开始番茄钟"""
         if not self.selected_minutes:
             QMessageBox.warning(self, "No mode selected", "Please choose a session length first.")
             return
         self.start_pomodoro_callback(self.selected_minutes)
 
+    def show_pet_info(self):
+        from ui.pet_info import PetInfoWindow
+        self.pet_window = PetInfoWindow()
+        self.pet_window.show()
+
 
 class PomodoroPage(QWidget):
-    """番茄钟页面"""
+    """Pomodoro countdown page."""
     def __init__(self, duration_minutes, on_finished, on_quit):
         super().__init__()
         self.on_finished = on_finished
         self.on_quit = on_quit
         self.timer = PomodoroTimer(duration_minutes=duration_minutes)
+        self.pet = Pet()
+
+        # --- UI elements ---
+        pet_label = QLabel(f"🐾 {self.pet.get_status()}")
+        pet_label.setStyleSheet("font-size: 13px; color: gray;")
 
         self.label = QLabel("Time left: 00:00")
         self.label.setStyleSheet("font-size:16px;")
 
         self.pause_btn = QPushButton("Pause")
         self.quit_btn = QPushButton("Quit")
-
         self.pause_btn.clicked.connect(self.pause_timer)
         self.quit_btn.clicked.connect(self.quit_to_menu)
 
         layout = QVBoxLayout()
         layout.addWidget(QLabel(f"Pomodoro Session: {duration_minutes} min"))
+        layout.addWidget(pet_label)
         layout.addWidget(self.label)
         layout.addWidget(self.pause_btn)
         layout.addWidget(self.quit_btn)
@@ -122,14 +134,14 @@ class PomodoroPage(QWidget):
 
 
 class MainWindow(QWidget):
-    """主窗口（控制页面切换与状态保存）"""
+    """Main window controlling page switching and save states."""
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Pomodoro Pet 🍅")
         self.resize(400, 300)
 
-        # 加载状态
         self.state = load_state()
+        self.pet = Pet()
 
         self.stack = QStackedWidget()
         self.menu_page = MenuPage(self.start_pomodoro, self.state)
@@ -153,22 +165,25 @@ class MainWindow(QWidget):
     def on_pomodoro_finished(self):
         self.state["completed_sessions"] = self.state.get("completed_sessions", 0) + 1
         self.state["remaining"] = None
+        self.pet.grow()
         save_state(self.state)
         self.show_menu()
 
     def on_pomodoro_quit(self):
         self.state["abandoned_sessions"] = self.state.get("abandoned_sessions", 0) + 1
         self.state["remaining"] = None
+        self.pet.sad()
         save_state(self.state)
         self.show_menu()
 
     def show_menu(self):
-        # 返回主菜单并刷新统计显示
-        self.stack.setCurrentWidget(self.menu_page)
-        self.stack.removeWidget(self.stack.currentWidget())
+        """Return to main menu and refresh statistics."""
+        # Rebuild the menu page so that stats update immediately
+        self.stack.removeWidget(self.menu_page)
         self.menu_page = MenuPage(self.start_pomodoro, self.state)
         self.stack.addWidget(self.menu_page)
         self.stack.setCurrentWidget(self.menu_page)
+
 
     def closeEvent(self, event):
         save_state(self.state)
@@ -180,4 +195,3 @@ if __name__ == "__main__":
     window = MainWindow()
     window.show()
     sys.exit(app.exec_())
-
